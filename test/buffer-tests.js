@@ -49,22 +49,24 @@ const refused = () => Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:80
  * - tick(): run the periodic flush now, instead of waiting for its interval
  */
 const setup = (t, opts) => {
-  const stub = {written: [], writes: [], failures: [], errors: [], delay: 20};
+  const stub = {written: [], points: [], writes: [], failures: [], errors: [], delay: 20};
   const saved = {
     writePoints: Influx.InfluxDB.prototype.writePoints,
     getDatabaseNames: Influx.InfluxDB.prototype.getDatabaseNames,
     setInterval: global.setInterval
   };
-  Influx.InfluxDB.prototype.getDatabaseNames = async() => ['cdrs', 'call_counts'];
+  Influx.InfluxDB.prototype.getDatabaseNames = async() => ['cdrs', 'call_counts', 'alerts'];
   Influx.InfluxDB.prototype.writePoints = async function(points) {
     /* like the real client, take the points as they are when the write starts */
     const labels = points.map((p) => p.fields.call_sid ||
+      ('alerts' === p.measurement ? p.fields.message : null) ||
       (undefined !== p.fields.cost ? `rated-${p.fields.cost}` : `calls-${p.fields.calls_in_progress}`));
     stub.writes.push(labels.length);
     const err = stub.failures.shift();
     await sleep(stub.delay);
     if (err) throw err;
     stub.written.push(...labels);
+    stub.points.push(...points);
   };
   const ticks = [];
   global.setInterval = (fn) => ticks.push(fn);
@@ -155,6 +157,28 @@ test('points without a timestamp are not kept for the next flush', async(t) => {
   await tick();
   t.deepEqual(stub.writes, [2], 'they were not tried again');
   t.ok(/kept 0 for the next flush, dropped 2/.test(stub.errors[0][1]), 'dropping them was logged');
+});
+
+test('alerts are stamped when written, so they keep their order and are kept for the next flush', async(t) => {
+  const {writeAlerts, stub, tick} = setup(t, {commitSize: 50, commitInterval: 20});
+  const alert = (message, extra) => ({alert_type: 'webhook-failure', account_sid: 'xxxx', message, ...extra});
+
+  stub.failures.push(refused());
+  const earlier = new Date(Date.now() - 5000);
+  await writeAlerts([alert('first'), alert('second'), alert('given', {timestamp: earlier})]);
+  await tick();
+  t.deepEqual(stub.written, [], 'the flush failed');
+  t.ok(/kept 3 for the next flush, dropped 0/.test(stub.errors[0][1]), 'the alerts were kept');
+
+  await writeAlerts(alert('third'));
+  await tick();
+  t.deepEqual(stub.written, ['first', 'second', 'given', 'third'], 'all were written once influxdb was back');
+
+  const ts = Object.fromEntries(stub.points.map((p) => [p.fields.message, p.timestamp]));
+  t.ok(Object.values(ts).every((v) => /^\d{19}$/.test(v)), 'each has a nanosecond timestamp');
+  t.ok(BigInt(ts.first) < BigInt(ts.second) && BigInt(ts.second) < BigInt(ts.third),
+    'stamped in the order they were written, distinct within a millisecond');
+  t.equal(ts.given.slice(0, 13), `${earlier.getTime()}`, 'a Date given by the caller is kept');
 });
 
 test('the points kept for the next flush are bounded', async(t) => {

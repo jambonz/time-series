@@ -997,6 +997,22 @@ const queryCdrs = async(client, opts) => {
   return response;
 };
 
+/* Alerts are buffered and flushed in batches, so an alert without its own time
+ * would be stored at flush time (out of order with whatever happened in
+ * between) and, after a failed flush, could not be kept for retry (see
+ * keepForRetry).  Stamp each one when it is written: the caller's Date if it
+ * gave one, otherwise now.  A sequence number fills the sub-millisecond digits
+ * so that alerts in the same series and millisecond do not overwrite each
+ * other.  A timestamp that is not a Date (already in the write precision) is
+ * left as it is. */
+let alertSeq = 0;
+const alertTimestamp = (timestamp) => {
+  if (undefined !== timestamp && !(timestamp instanceof Date)) return timestamp;
+  const ms = timestamp ? timestamp.getTime() : Date.now();
+  alertSeq = (alertSeq + 1) % 1000000;
+  return `${Math.trunc(ms)}${String(alertSeq).padStart(6, '0')}`;
+};
+
 const writeAlerts = async(client, alerts) => {
   if (!client.locals.initialized) await initDatabase(client, 'alerts');
   alerts = (Array.isArray(alerts) ? alerts : [alerts])
@@ -1146,7 +1162,7 @@ const writeAlerts = async(client, alerts) => {
         ...(service_provider_sid && {service_provider_sid}),
         ...(account_sid && {account_sid}),
         ...(vendor && {vendor})}};
-      if (timestamp) obj.timestamp = timestamp;
+      obj.timestamp = alertTimestamp(timestamp || undefined);
       if (detail) obj.fields.detail = detail;
       return obj;
     });
