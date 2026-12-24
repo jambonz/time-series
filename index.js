@@ -377,13 +377,26 @@ const createCallCountsCountQuery = ({days, start, end}) => {
   return sql;
 };
 
+/* A regex cannot be a bound parameter on every influxdb 1.x, so the filter is
+ * part of the statement.  Everything but letters and digits is written as a hex
+ * escape, so that the filter matches as plain text (e.g. "+1 (508)"). */
+const createCdrFilter = (filter) => {
+  const text = String(filter).replace(/[^A-Za-z0-9]/gu, (c) => `\\x{${c.codePointAt(0).toString(16)}}`);
+  return `AND ("from" =~ /${text}/ OR "to" =~ /${text}/ OR call_sid = $filter) `;
+};
+
 /* for Service Provider */
-const createCdrQuerySP = ({page, page_size, trunk, direction, answered, filter, days, start, end}) => {
+const createCdrQuerySP = ({
+  page, page_size, trunk, direction, answered, filter,
+  sip_callid, trace_id, days, start, end
+}) => {
   let sql = 'SELECT * from cdrs WHERE service_provider_sid = $service_provider_sid ';
   if (trunk) sql += 'AND trunk = $trunk ';
   if (direction) sql += 'AND direction = $direction ';
   if (['true', 'false'].includes(answered)) sql += 'AND answered = $answered ';
-  if (filter) sql += `AND ("from" =~ /.*${filter}.*/ OR "to" =~ /.*${filter}.*/ OR call_sid = $filter) `;
+  if (filter) sql += createCdrFilter(filter);
+  if (sip_callid) sql += 'AND sip_callid = $sip_callid ';
+  if (trace_id) sql += 'AND trace_id = $trace_id ';
   if (days) sql += 'AND time > $timestamp ';
   else {
     if (start) sql += 'AND time >= $start ';
@@ -394,12 +407,14 @@ const createCdrQuerySP = ({page, page_size, trunk, direction, answered, filter, 
   if (page) sql += ' OFFSET $offset';
   return sql;
 };
-const createCdrCountQuerySP = ({trunk, direction, answered, filter, days, start, end}) => {
+const createCdrCountQuerySP = ({trunk, direction, answered, filter, sip_callid, trace_id, days, start, end}) => {
   let sql = 'SELECT COUNT(sip_callid) from cdrs WHERE service_provider_sid = $service_provider_sid ';
   if (trunk) sql += 'AND trunk = $trunk ';
   if (direction) sql += 'AND direction = $direction ';
   if (['true', 'false'].includes(answered)) sql += 'AND answered = $answered ';
-  if (filter) sql += `AND ("from" =~ /.*${filter}.*/ OR "to" =~ /.*${filter}.*/ OR call_sid = $filter) `;
+  if (filter) sql += createCdrFilter(filter);
+  if (sip_callid) sql += 'AND sip_callid = $sip_callid ';
+  if (trace_id) sql += 'AND trace_id = $trace_id ';
   if (days) sql += 'AND time > $timestamp ';
   else {
     if (start) sql += 'AND time >= $start ';
@@ -409,12 +424,17 @@ const createCdrCountQuerySP = ({trunk, direction, answered, filter, days, start,
 };
 
 /* for Account */
-const createCdrQuery = ({page, page_size, trunk, direction, answered, filter, days, start, end}) => {
+const createCdrQuery = ({
+  page, page_size, trunk, direction, answered, filter,
+  sip_callid, trace_id, days, start, end
+}) => {
   let sql = 'SELECT * from cdrs WHERE account_sid = $account_sid ';
   if (trunk) sql += 'AND trunk = $trunk ';
   if (direction) sql += 'AND direction = $direction ';
   if (['true', 'false'].includes(answered)) sql += 'AND answered = $answered ';
-  if (filter) sql += `AND ("from" =~ /.*${filter}.*/ OR "to" =~ /.*${filter}.*/ OR call_sid = $filter) `;
+  if (filter) sql += createCdrFilter(filter);
+  if (sip_callid) sql += 'AND sip_callid = $sip_callid ';
+  if (trace_id) sql += 'AND trace_id = $trace_id ';
   if (days) sql += 'AND time > $timestamp ';
   else {
     if (start) sql += 'AND time >= $start ';
@@ -425,12 +445,14 @@ const createCdrQuery = ({page, page_size, trunk, direction, answered, filter, da
   if (page) sql += ' OFFSET $offset';
   return sql;
 };
-const createCdrCountQuery = ({trunk, direction, answered, filter, days, start, end}) => {
+const createCdrCountQuery = ({trunk, direction, answered, filter, sip_callid, trace_id, days, start, end}) => {
   let sql = 'SELECT COUNT(sip_callid) from cdrs WHERE account_sid = $account_sid ';
   if (trunk) sql += 'AND trunk = $trunk ';
   if (direction) sql += 'AND direction = $direction ';
   if (['true', 'false'].includes(answered)) sql += 'AND answered = $answered ';
-  if (filter) sql += `AND ("from" =~ /.*${filter}.*/ OR "to" =~ /.*${filter}.*/ OR call_sid = $filter) `;
+  if (filter) sql += createCdrFilter(filter);
+  if (sip_callid) sql += 'AND sip_callid = $sip_callid ';
+  if (trace_id) sql += 'AND trace_id = $trace_id ';
   if (days) sql += 'AND time > $timestamp ';
   else {
     if (start) sql += 'AND time >= $start ';

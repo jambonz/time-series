@@ -65,3 +65,42 @@ test('an empty result is still an empty result', async(t) => {
   t.deepEqual(await queryCdrs(opts), {total: 0, page_size: 25, page: 1, data: []}, 'queryCdrs');
   t.deepEqual(await queryRatingCandidates(window), [], 'queryRatingCandidates');
 });
+
+for (const name of ['queryCdrs', 'queryCdrsSP']) {
+  test(`${name} matches sip_callid and trace_id exactly, as bound parameters`, async(t) => {
+    const calls = [];
+    const fns = setup(t, []);
+    Influx.InfluxDB.prototype.queryRaw = async(sql, {placeholders}) => {
+      calls.push({sql, placeholders});
+      return count(1);
+    };
+    const sip_callid = "a/b+c'd@1.2.3.4";
+    await fns[name]({...opts, sip_callid, trace_id: 'abc'});
+    t.equal(calls.length, 2, 'count and page queries');
+    for (const {sql, placeholders} of calls) {
+      t.ok(sql.includes('AND sip_callid = $sip_callid AND trace_id = $trace_id '), 'both filters applied');
+      t.notOk(sql.includes(sip_callid), 'value is not in the statement');
+      t.equal(placeholders.sip_callid, sip_callid, 'value is bound');
+    }
+    calls.length = 0;
+    await fns[name](opts);
+    t.notOk(calls.some(({sql}) => /AND (sip_callid|trace_id)/.test(sql)), 'no filter unless asked for');
+  });
+}
+
+for (const name of ['queryCdrs', 'queryCdrsSP']) {
+  test(`${name} matches the filter as plain text`, async(t) => {
+    const statements = [];
+    const fns = setup(t, []);
+    Influx.InfluxDB.prototype.queryRaw = async(sql) => {
+      statements.push(sql);
+      return count(1);
+    };
+    await fns[name]({...opts, filter: '+1 (508)/a\\b\n'});
+    t.equal(statements.length, 2, 'count and page queries');
+    const text = '\\x{2b}1\\x{20}\\x{28}508\\x{29}\\x{2f}a\\x{5c}b\\x{a}';
+    for (const sql of statements) {
+      t.ok(sql.includes(`"from" =~ /${text}/ OR "to" =~ /${text}/ OR call_sid = $filter`), 'filter is escaped');
+    }
+  });
+}
