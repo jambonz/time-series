@@ -78,6 +78,11 @@ test('write timeseries data', async(t) => {
   result = await queryCdrs({account_sid: 'yyyy', filter: 'bar', page: 1, page_size:25});
   t.ok(result.data.length === 1, 'queried cdrs by callSid');
 
+  for (const filter of ['.', '.*', 'm|x', '(m)', '\\', '/', '\n']) {
+    result = await queryCdrs({account_sid: 'xxxx', filter, page: 1, page_size:25});
+    t.ok(result.data.length === 0, `filter ${JSON.stringify(filter)} is matched as plain text`);
+  }
+
   result = await queryCdrs({account_sid: 'yyyy', trunk: 'twilio', page: 1, page_size:25});
   t.ok(result.data.length === 1, 'queried cdrs by trunk')
 
